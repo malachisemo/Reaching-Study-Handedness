@@ -1,0 +1,1005 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reaching Study</title>
+<style>
+  :root { --bg:#101114; --card:#1b1d22; --text:#e8e9ec; --muted:#9aa0aa; --accent:#f2b134; --ok:#3ec46d; --bad:#e5534b; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow:hidden; }
+  canvas { position:fixed; inset:0; display:block; }
+  body.task canvas { cursor:none; }
+  .screen { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; padding:24px; overflow:auto; }
+  .screen.hidden { display:none; }
+  .card { background:var(--card); border-radius:14px; padding:28px 32px; max-width:640px; width:100%;
+    box-shadow:0 10px 40px rgba(0,0,0,.4); line-height:1.5; }
+  h1 { font-size:1.4rem; margin:0 0 12px; }
+  h2 { font-size:1.05rem; margin:18px 0 6px; }
+  p { margin:8px 0; }
+  .muted { color:var(--muted); font-size:.92rem; }
+  button { font:inherit; background:var(--accent); color:#111; border:0; border-radius:8px;
+    padding:10px 20px; margin-top:16px; cursor:pointer; font-weight:600; }
+  button.secondary { background:#2c3038; color:var(--text); margin-right:8px; }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  table.q { width:100%; border-collapse:collapse; margin-top:8px; font-size:.92rem; }
+  table.q th, table.q td { padding:6px 4px; text-align:center; border-bottom:1px solid #2a2d34; }
+  table.q td:first-child, table.q th:first-child { text-align:left; }
+  .opts label { display:block; padding:4px 0; cursor:pointer; }
+  .warn { color:var(--bad); }
+  .ok { color:var(--ok); }
+  .card.wide { max-width:1040px; }
+  .screen.top { align-items:flex-start; }
+  .res svg { width:100%; height:auto; display:block; }
+  .paths { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin-top:8px; }
+  .paths figure { margin:0; background:#15171b; border-radius:10px; padding:6px; }
+  .paths figcaption { font-size:.8rem; color:var(--muted); text-align:center; line-height:1.3; }
+  .legend { display:flex; flex-wrap:wrap; gap:14px; font-size:.82rem; color:var(--muted); margin:6px 0 0; }
+  .legend i { display:inline-block; width:18px; height:0; border-top:3px solid; vertical-align:middle; margin-right:5px; }
+  .legend i.dot { width:9px; height:9px; border:0; border-radius:50%; }
+  .legend i.dash { border-top-style:dashed; border-top-width:2px; }
+  .legend i.dotted { border-top-style:dotted; border-top-width:3px; }
+  table.sum { width:100%; border-collapse:collapse; font-size:.9rem; margin-top:8px; }
+  table.sum th, table.sum td { padding:7px 6px; border-bottom:1px solid #2a2d34; text-align:left; }
+  table.sum td.n, table.sum th.n { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .bars .row { display:grid; grid-template-columns:170px 1fr 92px; align-items:center; gap:10px; font-size:.85rem; margin:6px 0; }
+  .bars .n { white-space:nowrap; text-align:right; font-variant-numeric:tabular-nums; }
+  .bars .track { position:relative; height:18px; }
+  .bars .bar { position:absolute; left:0; height:8px; border-radius:3px; }
+  .bars .bar.you { top:0; background:var(--accent); }
+  .bars .bar.exp { top:10px; background:#5b6270; }
+  @media (max-width:600px) { .bars .row { grid-template-columns:100px 1fr 84px; } }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="screen" class="screen"></div>
+
+<script>
+/* =====================================================================
+   CONFIGURATION — edit this block to change the study.
+   ===================================================================== */
+const CONFIG = {
+  // ---------- Data saving ----------
+  // DataPipe experiment ID (https://pipe.jspsych.org). Leave '' to turn OSF saving off.
+  datapipeExperimentID: '',
+  // Use DataPipe's balanced condition assignment (needs "condition assignment" enabled
+  // in DataPipe with 4 conditions). Otherwise conditions are assigned at random.
+  useDatapipeConditions: false,
+  // Show "Download CSV" buttons on the final screen.
+  showCsvDownload: true,
+  // Prolific completion URL, e.g. 'https://app.prolific.com/submissions/complete?cc=ABC123'
+  prolificCompletionURL: '',
+
+  // ---------- End-of-session results ----------
+  showResults: true,             // plots of this session vs. expected values on the final screen
+  // "Typical learner" curve drawn for comparison during adaptation:
+  //   error(k) = asymptote + (rotation - asymptote) * exp(-k / tau),  k = reach number in the block (0, 1, 2…)
+  // ILLUSTRATIVE defaults: replace them with values from your pilot data or the literature.
+  expectedAdaptTau: 6,
+  expectedAdaptAsymptoteDeg: 5,
+
+  // ---------- Grip ----------
+  // 'fist': participants rest a loose fist on top of the mouse, like holding an upright handle, and move from
+  //         the shoulder and elbow. Adds a calibration step so a reach is a fixed distance on the desk.
+  // 'normal': ordinary mouse grip; reach distance depends on each person's mouse sensitivity.
+  gripMode: 'fist',
+  targetDistanceCm: 10,          // hand travel from start to target (fist mode)
+  calibrationLengthCm: 8.56,     // length of the calibration object
+  calibrationObject: 'a bank card (credit or debit card)',
+  calibrationObjectShort: 'card',
+  requireChromium: true,         // fist mode needs raw mouse input, which only Chrome/Edge provide
+
+  // ---------- Design ----------
+  rotationDeg: 30,
+  rotationDirection: 'random',   // 'cw' | 'ccw' | 'random'
+  trainingHand: 'random',        // 'dominant' | 'nondominant' | 'random'
+  targetAnglesDeg: [45, 135, 225, 315],
+  // Blocks run in order. hand: 'trained' or 'untrained'.
+  // One cycle = one reach to every target, in shuffled order.
+  blocks: [
+    { name: 'baseline_untrained', hand: 'untrained', feedback: true,  rotation: false, cycles: 2 },
+    { name: 'baseline_trained',   hand: 'trained',   feedback: true,  rotation: false, cycles: 2 },
+    { name: 'adaptation',         hand: 'trained',   feedback: true,  rotation: true,  cycles: 6 },
+    { name: 'transfer',           hand: 'untrained', feedback: true,  rotation: true,  cycles: 2 },
+    { name: 'aftereffect',        hand: 'trained',   feedback: false, rotation: false, cycles: 1 },
+  ],
+
+  // ---------- Geometry (CSS pixels) ----------
+  targetDistanceFrac: 0.30,      // target distance as a fraction of the smaller window side
+  targetDistanceMinPx: 150,
+  targetDistanceMaxPx: 280,
+  targetRadiusPx: 14,
+  startRadiusPx: 12,
+  cursorRadiusPx: 5,
+  showCursorWithinFrac: 0.20,    // on the way back, the cursor reappears this close to the start
+  mouseGain: 1.0,
+  rawMouse: false,               // true = ask the browser for raw mouse counts (no OS acceleration).
+                                 // Sensitivity then depends on each person's mouse DPI.
+
+  // ---------- Timing (ms) ----------
+  holdMs: 250,                   // hold in the start circle before the target appears
+  feedbackMs: 350,               // how long the endpoint feedback stays up
+  maxRTMs: 800,                  // slower than this -> "Start sooner"
+  maxMTMs: 900,                  // slower than this -> "Move faster"
+  timeoutMs: 2500,               // movement is ended automatically after this
+  endSpeedFrac: 0.10,            // movement ends when speed < this fraction of peak speed...
+  endHoldMs: 80,                 // ...for this long...
+  endMinDistFrac: 0.30,          // ...and the hand has travelled at least this fraction of the distance
+  switchMinMs: 2000,             // minimum time on the "switch hands" screen
+
+  // ---------- Screening ----------
+  minWindowW: 800,
+  minWindowH: 560,
+  requireMouse: true,
+};
+
+/* =====================================================================
+   URL parameters
+   ?PROLIFIC_PID=..&STUDY_ID=..&SESSION_ID=..   (Prolific fills these in)
+   ?train=dominant|nondominant   ?rot=cw|ccw   ?debug=1 (1 cycle per block, skips questions)
+   ===================================================================== */
+const URLP = new URLSearchParams(location.search);
+const DEBUG = URLP.get('debug') === '1';
+if (DEBUG) CONFIG.blocks.forEach(b => b.cycles = 1);
+if (URLP.get('grip') === 'normal' || URLP.get('grip') === 'fist') CONFIG.gripMode = URLP.get('grip');
+const FIST = CONFIG.gripMode === 'fist';
+if (FIST) {
+  // Whole-arm reaches are slower than wrist movements, and calibration needs raw (unaccelerated) mouse counts.
+  CONFIG.rawMouse = true;
+  CONFIG.maxMTMs = Math.max(CONFIG.maxMTMs, 1200);
+  CONFIG.timeoutMs = Math.max(CONFIG.timeoutMs, 3000);
+}
+window.__config = CONFIG;   // exposed for automated testing
+
+/* ---------------- helpers ---------------- */
+const $ = s => document.querySelector(s);
+const screenEl = $('#screen');
+const deg = r => r * 180 / Math.PI;
+const rad = d => d * Math.PI / 180;
+const wrap180 = a => { a = ((a + 180) % 360 + 360) % 360 - 180; return a; };
+const r2 = x => (x === null || x === undefined || Number.isNaN(x)) ? '' : Math.round(x * 100) / 100;
+const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const randID = n => { const c = '0123456789abcdefghjkmnpqrstuvwxyz'; let s = ''; for (let i = 0; i < n; i++) s += c[Math.floor(Math.random() * c.length)]; return s; };
+const rotate = (x, y, aDeg) => { const a = rad(aDeg), c = Math.cos(a), s = Math.sin(a); return [c * x - s * y, s * x + c * y]; };
+function show(html, wide = false) {
+  screenEl.innerHTML = `<div class="card${wide ? ' wide' : ''}">${html}</div>`;
+  screenEl.classList.toggle('top', wide); screenEl.classList.remove('hidden'); screenEl.scrollTop = 0;
+}
+function hideScreen() { screenEl.classList.add('hidden'); screenEl.innerHTML = ''; }
+
+/* ---------------- participant record ---------------- */
+const P = {
+  participant_id: URLP.get('PROLIFIC_PID') || URLP.get('pid') || randID(10),
+  study_id: URLP.get('STUDY_ID') || '',
+  session_id: URLP.get('SESSION_ID') || '',
+  start_time: new Date().toISOString(),
+  user_agent: navigator.userAgent,
+  debug: DEBUG ? 1 : 0,
+  grip_mode: CONFIG.gripMode,
+};
+const IS_CHROMIUM = !!(navigator.userAgentData && navigator.userAgentData.brands &&
+  navigator.userAgentData.brands.some(b => /Chromium|Google Chrome|Microsoft Edge/.test(b.brand)));
+const TRIALS = [];   // one row per reach
+const SAMPLES = [];  // raw movement samples
+
+/* =====================================================================
+   SCREENS
+   ===================================================================== */
+function screenWelcome() {
+  if (FIST && CONFIG.requireChromium && !IS_CHROMIUM) {
+    show(`<h1>Please switch browser</h1>
+      <p>This study needs <b>Google Chrome</b> or <b>Microsoft Edge</b> on a desktop or laptop computer.
+         Please copy this page's address into one of those browsers to take part.</p>`);
+    return;
+  }
+  const need = FIST
+    ? `You need an external <b>mouse</b> (not a trackpad or touchscreen), ${CONFIG.calibrationObject}, and a clear
+       area of desk about 30 × 30 cm (12 × 12 in) on <b>each</b> side of your keyboard.`
+    : `You need an external <b>mouse</b> (not a trackpad or touchscreen), and some desk space on both sides of your keyboard.`;
+  show(`
+    <h1>Reaching study</h1>
+    <p>In this short study (about 3 minutes) you will use your mouse to move a dot from the
+       center of the screen to targets, first with one arm and then with the other.</p>
+    <p class="muted">${need} Your responses are anonymous. Taking part is
+       voluntary and you can stop at any time by closing this page.</p>
+    <p class="muted">Participant ID: ${P.participant_id}</p>
+    <button id="go">I agree — continue</button>`);
+  $('#go').onclick = screenDevice;
+}
+
+function screenDevice() {
+  const coarseOnly = matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches;
+  if (coarseOnly) {
+    show(`<h1>Mouse needed</h1><p>This study needs a computer with a mouse. Please open this link on a desktop or laptop computer with a mouse.</p>`);
+    return;
+  }
+  show(`
+    <h1>Your setup</h1>
+    <p>What are you using to move the cursor right now?</p>
+    <div class="opts">
+      <label><input type="radio" name="dev" value="mouse"> External mouse</label>
+      <label><input type="radio" name="dev" value="trackpad"> Trackpad / touchpad</label>
+      <label><input type="radio" name="dev" value="touchscreen"> Touchscreen</label>
+      <label><input type="radio" name="dev" value="other"> Other</label>
+    </div>
+    <p id="sizeMsg" class="muted"></p>
+    <button id="go" disabled>Continue</button>`);
+  const btn = $('#go');
+  const check = () => {
+    const dev = document.querySelector('input[name=dev]:checked');
+    const big = innerWidth >= CONFIG.minWindowW && innerHeight >= CONFIG.minWindowH;
+    $('#sizeMsg').innerHTML = big ? '' :
+      `<span class="warn">Your browser window is too small (${innerWidth}×${innerHeight}). Please maximize it.</span>`;
+    btn.disabled = !(dev && big);
+  };
+  screenEl.onchange = check; window.onresize = check; check();
+  btn.onclick = () => {
+    window.onresize = null; screenEl.onchange = null;
+    P.input_device = document.querySelector('input[name=dev]:checked').value;
+    if (CONFIG.requireMouse && P.input_device !== 'mouse') {
+      show(`<h1>Mouse needed</h1><p>This study only works with an external mouse. If you can connect one, plug it in and reload this page. Otherwise, please return the study.</p>`);
+      return;
+    }
+    DEBUG ? (Object.assign(P, { ehi_lq: 100, handedness_category: 'right', dominant_hand: 'R' }), assignConditions())
+          : screenHandedness();
+  };
+}
+
+// Edinburgh Handedness Inventory – Short Form (Veale, 2014)
+const EHI_ITEMS = ['Writing', 'Throwing', 'Toothbrush', 'Spoon'];
+const EHI_OPTS = [['Always right', 100], ['Usually right', 50], ['Both equally', 0], ['Usually left', -50], ['Always left', -100]];
+function screenHandedness() {
+  const rows = EHI_ITEMS.map((it, i) =>
+    `<tr><td>${it}</td>${EHI_OPTS.map(o => `<td><input type="radio" name="ehi${i}" value="${o[1]}" aria-label="${it}: ${o[0]}"></td>`).join('')}</tr>`).join('');
+  show(`
+    <h1>Which hand do you use?</h1>
+    <p>Which hand do you use for each of these activities?</p>
+    <table class="q"><tr><th></th>${EHI_OPTS.map(o => `<th>${o[0]}</th>`).join('')}</tr>${rows}</table>
+    <h2>Which hand do you consider your dominant hand?</h2>
+    <div class="opts">
+      <label><input type="radio" name="dom" value="R"> Right</label>
+      <label><input type="radio" name="dom" value="L"> Left</label>
+    </div>
+    <button id="go" disabled>Continue</button>`);
+  const ready = () => EHI_ITEMS.every((_, i) => document.querySelector(`input[name=ehi${i}]:checked`)) && document.querySelector('input[name=dom]:checked');
+  screenEl.onchange = () => { $('#go').disabled = !ready(); };
+  $('#go').onclick = () => {
+    screenEl.onchange = null;
+    const scores = EHI_ITEMS.map((_, i) => +document.querySelector(`input[name=ehi${i}]:checked`).value);
+    EHI_ITEMS.forEach((it, i) => P['ehi_' + it.toLowerCase()] = scores[i]);
+    P.ehi_lq = scores.reduce((a, b) => a + b, 0) / scores.length;
+    P.handedness_category = P.ehi_lq >= 61 ? 'right' : P.ehi_lq <= -61 ? 'left' : 'mixed';
+    P.dominant_hand = document.querySelector('input[name=dom]:checked').value;  // self-report decides the dominant hand
+    P.dominance_mismatch = ((P.ehi_lq > 0 && P.dominant_hand === 'L') || (P.ehi_lq < 0 && P.dominant_hand === 'R')) ? 1 : 0;
+    assignConditions();
+  };
+}
+
+async function assignConditions() {
+  let train = URLP.get('train') || CONFIG.trainingHand;
+  let rot = URLP.get('rot') || CONFIG.rotationDirection;
+  P.condition_source = 'config';
+  if ((train === 'random' || rot === 'random') && CONFIG.useDatapipeConditions && CONFIG.datapipeExperimentID) {
+    show(`<p>Loading…</p>`);
+    try {
+      const r = await fetch('https://pipe.jspsych.org/api/condition/', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Accept: '*/*' },
+        body: JSON.stringify({ experimentID: CONFIG.datapipeExperimentID }) });
+      const j = await r.json();
+      if (typeof j.condition === 'number') {
+        const c = j.condition % 4;
+        if (train === 'random') train = c < 2 ? 'dominant' : 'nondominant';
+        if (rot === 'random') rot = c % 2 === 0 ? 'cw' : 'ccw';
+        P.condition_source = 'datapipe'; P.datapipe_condition = j.condition;
+      }
+    } catch (e) { /* fall back to random */ }
+  }
+  if (train === 'random') { train = Math.random() < 0.5 ? 'dominant' : 'nondominant'; P.condition_source = 'random'; }
+  if (rot === 'random') { rot = Math.random() < 0.5 ? 'cw' : 'ccw'; P.condition_source = 'random'; }
+  P.training_hand = train;                                   // dominant / nondominant
+  P.rotation_direction = rot;
+  P.rotation_sign = rot === 'ccw' ? 1 : -1;                  // +1 = counter-clockwise
+  P.rotation_deg = CONFIG.rotationDeg;
+  const other = s => s === 'R' ? 'L' : 'R';
+  P.trained_side = train === 'dominant' ? P.dominant_hand : other(P.dominant_hand);
+  P.untrained_side = other(P.trained_side);
+  screenInstructions();
+}
+
+const FIST_SVG = `
+  <svg viewBox="0 0 320 170" width="320" style="max-width:100%;display:block;margin:10px auto" role="img"
+       aria-label="Side view: a fist resting on top of a mouse, pinky side down, with the forearm behind it">
+    <line x1="10" y1="150" x2="310" y2="150" stroke="#5b6270" stroke-width="2"/>
+    <path d="M95 150 C95 118 120 108 160 108 C200 108 225 118 225 150 Z" fill="#2c3038" stroke="#9aa0aa" stroke-width="2"/>
+    <path d="M222 66 L312 36 L312 84 L222 106 Z" fill="#c8a27c" stroke="#8a6a4c" stroke-width="2"/>
+    <rect x="128" y="52" width="104" height="62" rx="22" fill="#d9b48f" stroke="#8a6a4c" stroke-width="2"/>
+    <path d="M150 58 V108 M172 56 V110 M194 56 V110 M214 60 V106" stroke="#8a6a4c" stroke-width="1.6"/>
+    <path d="M138 58 C150 34 196 34 212 54" fill="#d9b48f" stroke="#8a6a4c" stroke-width="2"/>
+    <text x="160" y="140" fill="#9aa0aa" font-size="11" text-anchor="middle">mouse</text>
+    <text x="70" y="70" fill="#e8e9ec" font-size="12" text-anchor="middle">loose fist,</text>
+    <text x="70" y="86" fill="#e8e9ec" font-size="12" text-anchor="middle">pinky side down</text>
+  </svg>`;
+
+function screenInstructions() {
+  const grip = FIST ? `
+    <h2>How to hold the mouse</h2>
+    <p>Make a <b>loose fist</b>, as if holding an upright handle. Rest the <b>bottom of your fist</b> (pinky side) on top of the mouse.
+       Don't grip the mouse with your fingers or press its buttons.</p>
+    ${FIST_SVG}
+    <p>Keep your <b>wrist straight</b> and move the mouse with your <b>whole arm</b>, from the shoulder and elbow.
+       Each reach is about ${CONFIG.targetDistanceCm} cm (${(CONFIG.targetDistanceCm / 2.54).toFixed(0)} in) on the desk.
+       Use the <b>spacebar</b> (with your other hand) whenever you need to continue.</p>` : '';
+  show(`
+    <h1>How it works</h1>
+    ${grip}
+    <h2>The task</h2>
+    <p>A white dot shows your mouse. Each time:</p>
+    <p>1. Move the dot into the <b>circle in the center</b> and hold it still.<br>
+       2. A <b style="color:var(--accent)">yellow target</b> appears. Make <b>one quick, straight movement</b>
+          and <b>stop on the target</b>.<br>
+       3. Return to the center. The dot is hidden on the way back. A ring shows how far you are from the center.</p>
+    <p>Be fast <i>and</i> accurate. Sometimes the dot will be hidden while you move. Just keep aiming for the targets.</p>
+    <p class="muted">When you click Start, your mouse pointer will be captured by the page. Press <b>Esc</b> any time to pause.
+      ${FIST ? `First, you'll do a 20-second step that measures your mouse using ${CONFIG.calibrationObject}.` : ''}</p>
+    <button id="go">Start</button>`);
+  $('#go').onclick = () => { requestLock(); startTask(); };
+}
+
+function screenPost() {
+  hideScreen();
+  document.body.classList.remove('task');
+  if (document.pointerLockElement) document.exitPointerLock();
+  if (DEBUG) return screenEnd();
+  const q = (name, text, opts) => `<h2>${text}</h2><div class="opts">${opts.map(o => `<label><input type="radio" name="${name}" value="${o}"> ${o}</label>`).join('')}</div>`;
+  const nd = P.trained_side === P.dominant_hand ? P.untrained_side : P.trained_side;
+  show(`
+    <h1>Almost done: ${FIST ? 4 : 3} quick questions</h1>
+    ${q('post_noticed', 'Did the dot ever seem to move in a different direction from your hand?', ['Yes', 'No', 'Not sure'])}
+    ${q('post_strategy', 'Did you deliberately aim away from the target so the dot would land on it?', ['Yes', 'No', 'Not sure'])}
+    ${q('post_switched', `When asked to use your ${nd === 'L' ? 'LEFT' : 'RIGHT'} hand, did you actually move the mouse over and use that hand?`, ['Yes, every time', 'Some of the time', 'No'])}
+    ${FIST ? q('post_grip', 'Did you keep a loose fist on top of the mouse and move with your whole arm?', ['Yes, the whole time', 'Most of the time', 'No, I held the mouse normally']) : ''}
+    <button id="go" disabled>Finish</button>`);
+  const names = ['post_noticed', 'post_strategy', 'post_switched'].concat(FIST ? ['post_grip'] : []);
+  screenEl.onchange = () => { $('#go').disabled = !names.every(n => document.querySelector(`input[name=${n}]:checked`)); };
+  $('#go').onclick = () => { screenEl.onchange = null; names.forEach(n => P[n] = document.querySelector(`input[name=${n}]:checked`).value); screenEnd(); };
+}
+
+async function screenEnd() {
+  P.end_time = new Date().toISOString();
+  P.session_duration_s = r2((Date.now() - Date.parse(P.start_time)) / 1000);
+  const trialCSV = toCSV(TRIALS.map(t => ({ ...P, ...t })));
+  const sampleCSV = toCSV(SAMPLES);
+  window.__csv = { trials: trialCSV, samples: sampleCSV };   // handy for testing
+  const base = `${P.participant_id}_${P.start_time.replace(/[:.]/g, '-')}`;
+  let saveMsg = '';
+  if (CONFIG.datapipeExperimentID) {
+    show(`<h1>Saving your data…</h1><p class="muted">Please don't close this page.</p>`);
+    const ok = (await saveDataPipe(base + '_trials.csv', trialCSV)) && (await saveDataPipe(base + '_samples.csv', sampleCSV));
+    saveMsg = ok ? `<p class="ok">Your data were saved.</p>`
+                 : `<p class="warn">We couldn't save your data automatically. Please download the files below and send them to the researcher.</p>`;
+    if (!ok) CONFIG.showCsvDownload = true;
+  }
+  const dl = CONFIG.showCsvDownload ? `
+    <p class="muted">Download the data as CSV:</p>
+    <button class="secondary" id="dlT">Trial data (CSV)</button>
+    <button class="secondary" id="dlS">Movement samples (CSV)</button>
+    <button class="secondary" id="cpT">Copy trial data</button>
+    <p class="muted" id="cpMsg"></p>` : '';
+  const prol = CONFIG.prolificCompletionURL ? `<br><button id="prol">Return to Prolific</button>` : '';
+  const res = CONFIG.showResults && TRIALS.length ? resultsHTML() : '';
+  show(`<h1>Thank you!</h1><p>You've finished the study.</p>${saveMsg}${dl}${prol}${res}`, !!res);
+  if (CONFIG.showCsvDownload) {
+    $('#dlT').onclick = () => download(base + '_trials.csv', trialCSV);
+    $('#dlS').onclick = () => download(base + '_samples.csv', sampleCSV);
+    $('#cpT').onclick = () => navigator.clipboard.writeText(trialCSV)
+      .then(() => { $('#cpMsg').textContent = 'Trial data copied. Paste it into a text file or spreadsheet.'; })
+      .catch(() => { $('#cpMsg').textContent = 'Copying was blocked by the browser. Use the download buttons instead.'; });
+  }
+  if (CONFIG.prolificCompletionURL) $('#prol').onclick = () => { location.href = CONFIG.prolificCompletionURL; };
+  window.onbeforeunload = null;
+}
+
+/* =====================================================================
+   END-OF-SESSION RESULTS: this session compared with expected values
+   ===================================================================== */
+const mean = a => { const v = a.filter(x => x !== '' && x !== null && x !== undefined && !Number.isNaN(+x)).map(Number); return v.length ? v.reduce((p, q) => p + q, 0) / v.length : null; };
+const fmt = (v, d = 1) => (v === null || v === undefined || Number.isNaN(v)) ? '–' : v.toFixed(d);
+const COL_DOM = '#f2b134', COL_ND = '#4cc3d9';
+const handName = s => s === 'L' ? 'left hand' : 'right hand';
+
+function resultsHTML() {
+  const R = CONFIG.rotationDeg, A = CONFIG.expectedAdaptAsymptoteDeg;
+  const typical = k => A + (R - A) * Math.exp(-k / CONFIG.expectedAdaptTau);
+  // Baseline-corrected initial direction error, per hand (same as the analysis script)
+  const base = {};
+  ['L', 'R'].forEach(s => base[s] = mean(TRIALS.filter(t => t.block.startsWith('baseline') && t.hand_side === s).map(t => t.cursor_err_norm_peak_deg)) || 0);
+  const rows = TRIALS.map(t => ({ ...t,
+    dir: t.cursor_err_norm_peak_deg === '' ? null : t.cursor_err_norm_peak_deg - base[t.hand_side],
+    fpe: t.cursor_final_pos_err_norm === '' ? null : t.cursor_final_pos_err_norm * 100 }));
+  const inB = (b, c0, c1) => rows.filter(t => t.block === b && (!c0 || t.cycle_in_block >= c0) && (!c1 || t.cycle_in_block <= c1));
+  const lastCyc = b => Math.max(0, ...rows.filter(t => t.block === b).map(t => t.cycle_in_block));
+  const nT = CONFIG.targetAnglesDeg.length;
+  const typMean = (k0, k1) => { let s = 0; for (let k = k0; k <= k1; k++) s += typical(k); return s / (k1 - k0 + 1); };
+
+  // ---- key numbers
+  const aL = lastCyc('adaptation');
+  const adaptEarly = mean(inB('adaptation', 1, 1).map(t => t.dir));
+  const adaptLate = mean(inB('adaptation', aL, aL).map(t => t.dir));
+  const expEarly = typMean(0, nT - 1), expLate = aL ? typMean((aL - 1) * nT, aL * nT - 1) : null;
+  const transFirst = mean(inB('transfer', 1, 1).map(t => t.dir));
+  const after = mean(inB('aftereffect').map(t => t.dir));
+  const learned = adaptLate === null ? null : R - adaptLate;               // degrees compensated by the end
+  const pct = (a, b) => (a === null || b === null || !b) ? null : 100 * (a - b) / a;
+  const trainedSide = P.trained_side, otherSide = P.untrained_side;
+  const baseAbs = s => mean(TRIALS.filter(t => t.block.startsWith('baseline') && t.hand_side === s).map(t => t.cursor_err_norm_peak_deg === '' ? '' : Math.abs(t.cursor_err_norm_peak_deg)));
+  const baseFpe = s => mean(rows.filter(t => t.block.startsWith('baseline') && t.hand_side === s).map(t => t.fpe));
+
+  const summary = [
+    ['Aim error at baseline, ' + handName(trainedSide), '0°', fmt(baseAbs(trainedSide)) + '°', 'How straight your normal reaches were (average size of the error).'],
+    ['Aim error at baseline, ' + handName(otherSide), '0°', fmt(baseAbs(otherSide)) + '°', 'The same for your other hand.'],
+    ['Aim error, first rotated reaches', `${fmt(expEarly)}° (typical)`, fmt(adaptEarly) + '°', `With no learning at all this would be ${R}°.`],
+    ['Aim error, end of rotation block', `${fmt(expLate)}° (typical)`, fmt(adaptLate) + '°', '0° means you fully adjusted to the rotation.'],
+    ['Rotation compensated by the end', `${fmt(expLate === null ? null : 100 * (R - expLate) / R, 0)}% (typical)`, fmt(learned === null ? null : 100 * learned / R, 0) + '%', ''],
+    ['Other hand, first rotated reaches', `${fmt(adaptEarly)}° (your training hand's start)`, fmt(transFirst) + '°', 'Lower than your training hand\'s start = learning carried over to this hand.'],
+    ['Carry-over to the other hand', '0% if nothing carries over', fmt(pct(adaptEarly, transFirst), 0) + '%', ''],
+    ['Aftereffect with the cursor hidden', `0° (none) to ${fmt(learned)}° (all learning automatic)`, fmt(after === null ? null : -after) + '°', 'How far your hand still drifted against the rotation once the cursor was gone.'],
+  ];
+
+  // ---- reach paths
+  const panels = [
+    ['Baseline', 'baseline_trained', lastCyc('baseline_trained'), lastCyc('baseline_trained')],
+    ['First rotated reaches', 'adaptation', 1, 1],
+    ['End of rotation', 'adaptation', aL, aL],
+    ['Other hand, after switching', 'transfer', 1, 1],
+    ['Cursor hidden', 'aftereffect', 1, lastCyc('aftereffect')],
+  ].filter(p => inB(p[1]).length);
+  const pathFigs = panels.map(([lab, b, c0, c1]) => {
+    const trs = inB(b, c0, c1);
+    const side = trs[0] ? handName(trs[0].hand_side) : '';
+    return `<figure>${pathSVG(trs)}<figcaption>${lab}<br>${side}</figcaption></figure>`;
+  }).join('');
+
+  // ---- final position error vs. your own baseline
+  const fpeRows = [
+    ['First rotated reaches', inB('adaptation', 1, 1), trainedSide],
+    ['End of rotation', inB('adaptation', aL, aL), trainedSide],
+    ['Other hand, after switch', inB('transfer', 1, 1), otherSide],
+    ['Cursor hidden', inB('aftereffect'), trainedSide],
+  ].filter(r => r[1].length).map(([lab, trs, side]) => [lab, mean(trs.map(t => t.fpe)), baseFpe(side)]);
+  const fmax = Math.max(1, ...fpeRows.flatMap(r => [r[1] || 0, r[2] || 0]));
+  const bars = fpeRows.map(([lab, you, exp]) => `
+    <div class="row"><span>${lab}</span>
+      <div class="track"><div class="bar you" style="width:${100 * (you || 0) / fmax}%"></div><div class="bar exp" style="width:${100 * (exp || 0) / fmax}%"></div></div>
+      <span class="n">${fmt(you, 0)}% / ${fmt(exp, 0)}%</span></div>`).join('');
+
+  return `
+  <div class="res">
+    <h1 style="margin-top:28px">Your results</h1>
+    <p>During the "Rotated" parts of the task, the cursor was secretly rotated by ${R}° (${P.rotation_direction === 'ccw' ? 'counter-clockwise' : 'clockwise'}).
+       To hit the targets, your brain had to aim ${R}° the other way. These charts compare what you did with what would be expected.</p>
+
+    <h2>Your reach paths</h2>
+    <p class="muted">Dashed lines are the ideal straight paths. Colored lines are where the cursor actually went.</p>
+    <div class="paths">${pathFigs}</div>
+    <div class="legend"><span><i class="dash" style="border-color:#6b7280"></i>Ideal path</span>
+      <span><i style="border-color:${COL_DOM}"></i>Dominant hand</span><span><i style="border-color:${COL_ND}"></i>Non-dominant hand</span></div>
+
+    <h2>Aim error, reach by reach</h2>
+    <p class="muted">The direction the cursor was heading at peak speed, compared with the target (corrected for your normal bias).
+      ${R}° = not adjusted to the rotation; 0° = perfect.</p>
+    ${curveSVG(rows, typical, learned)}
+    <div class="legend">
+      <span><i class="dot" style="background:${COL_DOM}"></i>Your reaches, dominant hand</span>
+      <span><i class="dot" style="background:${COL_ND}"></i>Your reaches, non-dominant hand</span>
+      <span><i style="border-color:#e8e9ec;border-top-width:1px"></i>Perfect (0°)</span>
+      <span><i class="dash" style="border-color:#e5534b"></i>No adjustment (${R}°)</span>
+      <span><i class="dotted" style="border-color:#e8e9ec"></i>Typical learner</span>
+      <span><i class="dash" style="border-color:#c9a7ff"></i>Aftereffect if all learning were automatic</span>
+    </div>
+
+    <h2>Landing accuracy</h2>
+    <p class="muted">Distance between where the cursor stopped and the target, as a % of the reach distance.
+      <span style="color:var(--accent)">Yellow</span> = you; gray = your own baseline with the same hand (expected).</p>
+    <div class="bars">${bars}</div>
+
+    <h2>Summary</h2>
+    <table class="sum"><tr><th>Measure</th><th class="n">Expected</th><th class="n">You</th><th>Meaning</th></tr>
+      ${summary.map(r => `<tr><td>${r[0]}</td><td class="n">${r[1]}</td><td class="n">${r[2]}</td><td class="muted">${r[3]}</td></tr>`).join('')}
+    </table>
+    <p class="muted">"Typical" values come from an illustrative learning curve set by the researcher, not from your data.
+      One short session is noisy, so treat these as a rough picture rather than a test result.</p>
+  </div>`;
+}
+
+function pathSVG(trs) {
+  const D = S.D, M = D * 1.3, w = M / 90;
+  let s = `<svg viewBox="${-M} ${-M} ${2 * M} ${2 * M}" role="img" aria-label="Reach paths">`;
+  CONFIG.targetAnglesDeg.forEach(a => {
+    const x = D * Math.cos(rad(a)), y = -D * Math.sin(rad(a));
+    s += `<line x1="0" y1="0" x2="${x}" y2="${y}" stroke="#6b7280" stroke-width="${w * 1.2}" stroke-dasharray="${M / 25} ${M / 35}"/>`
+       + `<circle cx="${x}" cy="${y}" r="${CONFIG.targetRadiusPx}" fill="none" stroke="#9aa0aa" stroke-width="${w * 1.5}"/>`;
+  });
+  s += `<circle r="${CONFIG.startRadiusPx}" fill="none" stroke="#e8e9ec" stroke-width="${w * 1.5}"/>`;
+  trs.forEach(t => {
+    const pts = SAMPLES.filter(p => p.trial === t.trial);
+    if (!pts.length) return;
+    const col = t.hand_dominance === 'dominant' ? COL_DOM : COL_ND;
+    s += `<polyline points="${pts.map(p => `${p.cursor_x},${-p.cursor_y}`).join(' ')}" fill="none" stroke="${col}" stroke-width="${w * 2.6}" stroke-linejoin="round" stroke-linecap="round" opacity=".9"/>`
+       + `<circle cx="${t.cursor_end_x}" cy="${-t.cursor_end_y}" r="${w * 4}" fill="${col}"/>`;
+  });
+  return s + '</svg>';
+}
+
+function curveSVG(rows, typical, learned) {
+  const R = CONFIG.rotationDeg, W = 960, H = 320, l = 50, r = 14, t = 40, b = 36, N = rows.length;
+  const lo = -Math.max(40, R + 10), hi = Math.max(40, R + 10), PW = W - l - r, PH = H - t - b;
+  const X = i => l + (i + 0.5) / N * PW;
+  const Y = v => t + (hi - Math.max(lo, Math.min(hi, v))) / (hi - lo) * PH;
+  const segs = [];
+  rows.forEach((row, i) => {
+    if (!segs.length || segs[segs.length - 1].block !== row.block) segs.push({ block: row.block, i0: i, i1: i, row });
+    else segs[segs.length - 1].i1 = i;
+  });
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Aim error by reach">`;
+  segs.forEach((g, k) => {
+    const x0 = l + g.i0 / N * PW, x1 = l + (g.i1 + 1) / N * PW;
+    const fill = g.row.rotation_on ? 'rgba(242,177,52,.10)' : (k % 2 ? '#1f2228' : '#181a1f');
+    const top = g.block.startsWith('baseline') ? 'Baseline' : g.row.rotation_on ? 'Rotated' : g.row.feedback ? 'Normal' : 'Hidden';
+    s += `<rect x="${x0}" y="${t}" width="${x1 - x0}" height="${PH}" fill="${fill}"/>`
+       + `<text x="${(x0 + x1) / 2}" y="${t - 22}" fill="#c4c8cf" font-size="13" text-anchor="middle">${top}</text>`
+       + `<text x="${(x0 + x1) / 2}" y="${t - 7}" fill="#9aa0aa" font-size="12" text-anchor="middle">${handName(g.row.hand_side)}</text>`;
+  });
+  [lo, -R, 0, R, hi].filter((v, i, a) => a.indexOf(v) === i).forEach(v => {
+    s += `<line x1="${l}" x2="${W - r}" y1="${Y(v)}" y2="${Y(v)}" stroke="${v === 0 ? '#e8e9ec' : '#2a2d34'}" stroke-width="${v === 0 ? 1 : 1}"/>`
+       + `<text x="${l - 8}" y="${Y(v) + 4}" fill="#9aa0aa" font-size="12" text-anchor="end">${v}°</text>`;
+  });
+  segs.forEach(g => {
+    const x0 = l + g.i0 / N * PW, x1 = l + (g.i1 + 1) / N * PW;
+    if (g.row.rotation_on) {
+      s += `<line x1="${x0}" x2="${x1}" y1="${Y(R)}" y2="${Y(R)}" stroke="#e5534b" stroke-width="1.5" stroke-dasharray="6 5"/>`;
+      const pts = []; for (let i = g.i0; i <= g.i1; i++) pts.push(`${X(i)},${Y(typical(i - g.i0))}`);
+      s += `<polyline points="${pts.join(' ')}" fill="none" stroke="#e8e9ec" stroke-width="2" stroke-dasharray="2 4" stroke-linecap="round"/>`;
+    }
+    if (!g.row.feedback && learned !== null)
+      s += `<line x1="${x0}" x2="${x1}" y1="${Y(-learned)}" y2="${Y(-learned)}" stroke="#c9a7ff" stroke-width="1.5" stroke-dasharray="6 5"/>`;
+  });
+  rows.forEach((row, i) => {
+    if (row.dir === null) return;
+    const col = row.hand_dominance === 'dominant' ? COL_DOM : COL_ND;
+    s += `<circle cx="${X(i)}" cy="${Y(row.dir)}" r="4.5" fill="${col}" stroke="#101114" stroke-width="1"><title>Reach ${row.trial}: ${fmt(row.dir)}°</title></circle>`;
+  });
+  s += `<text x="${l + PW / 2}" y="${H - 6}" fill="#9aa0aa" font-size="12" text-anchor="middle">Reach number</text>`
+     + `<text transform="rotate(-90)" x="${-(t + PH / 2)}" y="14" fill="#9aa0aa" font-size="12" text-anchor="middle">Aim error (deg)</text>`;
+  return s + '</svg>';
+}
+
+/* ---------------- data output ---------------- */
+function toCSV(rows) {
+  if (!rows.length) return '';
+  const keys = []; rows.forEach(r => Object.keys(r).forEach(k => { if (!keys.includes(k)) keys.push(k); }));
+  const esc = v => { if (v === undefined || v === null) return ''; const s = String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  return keys.join(',') + '\n' + rows.map(r => keys.map(k => esc(r[k])).join(',')).join('\n') + '\n';
+}
+function download(name, text) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
+  a.download = name; document.body.appendChild(a); a.click(); a.remove();
+}
+async function saveDataPipe(filename, data) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const r = await fetch('https://pipe.jspsych.org/api/data/', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Accept: '*/*' },
+        body: JSON.stringify({ experimentID: CONFIG.datapipeExperimentID, filename, data }) });
+      if (r.ok) return true;
+    } catch (e) { }
+    await new Promise(res => setTimeout(res, 1000));
+  }
+  return false;
+}
+
+/* =====================================================================
+   TASK ENGINE
+   Coordinates: math convention, origin at the start circle, x right, y up, CSS px.
+   ===================================================================== */
+const cv = $('#cv'), ctx = cv.getContext('2d');
+let W = 0, H = 0, CX = 0, CY = 0, DPR = 1;
+function resize() {
+  DPR = window.devicePixelRatio || 1; W = innerWidth; H = innerHeight;
+  cv.width = W * DPR; cv.height = H * DPR; cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0); CX = W / 2; CY = H / 2;
+}
+addEventListener('resize', resize); resize();
+
+const S = {               // task state
+  running: false, phase: 'idle', trials: [], idx: 0,
+  hand: [0, 0], D: 200, locked: false, everLocked: false, lastClient: null,
+  rec: null,              // current trial's recording
+  msg: '', msgUntil: 0, phaseT: 0, switchT: 0, holdT: 0, slowSince: null,
+};
+window.__task = S;         // exposed for automated testing
+
+function buildTrials() {
+  const list = []; let g = 0;
+  CONFIG.blocks.forEach((b, bi) => {
+    for (let c = 0; c < b.cycles; c++) {
+      shuffle(CONFIG.targetAnglesDeg).forEach((a, k) => {
+        const side = b.hand === 'trained' ? P.trained_side : P.untrained_side;
+        list.push({
+          trial: ++g, block: b.name, block_num: bi + 1, cycle_in_block: c + 1,
+          trial_in_block: c * CONFIG.targetAnglesDeg.length + k + 1,
+          hand_role: b.hand, hand_side: side, hand_dominance: side === P.dominant_hand ? 'dominant' : 'nondominant',
+          feedback: b.feedback ? 1 : 0, rotation_on: b.rotation ? 1 : 0,
+          rotation_applied_deg: b.rotation ? P.rotation_sign * CONFIG.rotationDeg : 0,
+          target_angle_deg: a,
+        });
+      });
+    }
+  });
+  return list;
+}
+
+function startTask() {
+  hideScreen(); document.body.classList.add('task');
+  P.window_w = W; P.window_h = H; P.device_pixel_ratio = DPR;
+  P.target_distance_px = S.D = Math.max(CONFIG.targetDistanceMinPx, Math.min(CONFIG.targetDistanceMaxPx, CONFIG.targetDistanceFrac * Math.min(W, H)));
+  P.n_trials_planned = (S.trials = buildTrials()).length;
+  S.idx = 0; S.running = true; S.hand = [0, -S.D * 0.5];
+  window.onbeforeunload = e => { e.preventDefault(); return ''; };
+  FIST ? enterCalib() : enterSwitch();
+  requestAnimationFrame(loop);
+}
+
+/* ---------- pointer handling ---------- */
+function requestLock() {
+  // raw_mouse = 1 only if the browser actually granted unaccelerated input
+  const plain = () => { try { const q = cv.requestPointerLock(); if (q && q.catch) q.catch(() => { }); } catch (e) { } };
+  if (!CONFIG.rawMouse) { P.raw_mouse = 0; return plain(); }
+  try {
+    const p = cv.requestPointerLock({ unadjustedMovement: true });
+    if (p && p.then) p.then(() => { P.raw_mouse = 1; }, () => { P.raw_mouse = 0; plain(); });
+    else P.raw_mouse = 0;                    // browser ignores the option
+  } catch (e) { P.raw_mouse = 0; plain(); }
+}
+document.addEventListener('pointerlockchange', () => {
+  S.locked = document.pointerLockElement === cv;
+  if (S.locked) { S.everLocked = true; P.pointer_lock = 1; S.skipNext = true; }  // browsers can report a spurious jump right after locking
+  else if (S.running && S.everLocked && S.phase !== 'paused') pause();
+});
+function pause() {
+  if (S.phase !== 'switch' && S.phase !== 'calib') S.rec = null;   // discard the interrupted trial; it will be repeated
+  S.pausedFrom = S.phase; S.phase = 'paused';
+}
+function resume() {
+  requestLock();
+  if (S.pausedFrom === 'switch') { S.phase = 'switch'; S.switchT = performance.now(); }
+  else if (S.pausedFrom === 'calib') { S.phase = 'calib'; S.calib.step = 'align'; }
+  else setPhase('return');
+}
+
+/* ---------- calibration (fist mode): measure mouse counts per cm with a card ---------- */
+function enterCalib() {
+  S.calib = { step: 'align', reps: [], acc: [0, 0], note: '' };
+  S.phase = 'calib';
+}
+function calibSpace() {
+  const c = S.calib;
+  if (c.step === 'align') { c.acc = [0, 0]; c.step = 'slide'; c.note = ''; return; }
+  const m = Math.hypot(c.acc[0], c.acc[1]);
+  if (m < 20) { c.note = "We didn't detect any movement. Let's try again."; c.step = 'align'; return; }
+  c.reps.push(m);
+  const n = c.reps.length;
+  if (n >= 2) {
+    const a = c.reps[n - 1], b = c.reps[n - 2];
+    if (Math.abs(a - b) / Math.max(a, b) <= 0.15 || n >= 4) {
+      const use = Math.abs(a - b) / Math.max(a, b) <= 0.15 ? [a, b] : c.reps.slice().sort((x, y) => x - y).slice(1, 3);
+      const cpc = (use[0] + use[1]) / 2 / CONFIG.calibrationLengthCm;
+      P.calib_counts = c.reps.map(v => Math.round(v)).join(';');
+      P.calib_consistent = Math.abs(a - b) / Math.max(a, b) <= 0.15 ? 1 : 0;
+      P.counts_per_cm = r2(cpc);
+      P.target_distance_cm = CONFIG.targetDistanceCm;
+      CONFIG.mouseGain = S.D / (CONFIG.targetDistanceCm * cpc);
+      P.mouse_gain = Math.round(CONFIG.mouseGain * 10000) / 10000;
+      S.hand = [0, -S.D * 0.5];
+      enterSwitch();
+      return;
+    }
+    c.note = "Those two measurements didn't match. Let's do it once more.";
+  } else c.note = 'Good. Once more to check.';
+  c.step = 'align';
+}
+
+function onMove(e) {
+  if (!S.running) return;
+  const evs = (e.getCoalescedEvents && e.getCoalescedEvents().length) ? e.getCoalescedEvents() : [e];
+  for (const ev of evs) {
+    let dx, dy;
+    if (S.locked) {
+      if (S.skipNext) { S.skipNext = false; continue; }
+      dx = ev.movementX; dy = ev.movementY;
+    }
+    else {
+      if (!S.lastClient) { S.lastClient = [ev.clientX, ev.clientY]; continue; }
+      dx = ev.clientX - S.lastClient[0]; dy = ev.clientY - S.lastClient[1];
+      S.lastClient = [ev.clientX, ev.clientY];
+    }
+    if (S.phase === 'calib') { if (S.calib.step === 'slide') { S.calib.acc[0] += dx; S.calib.acc[1] += dy; } continue; }
+    if (S.phase === 'paused' || S.phase === 'switch') continue;
+    S.hand[0] = Math.max(-W / 2, Math.min(W / 2, S.hand[0] + dx * CONFIG.mouseGain));
+    S.hand[1] = Math.max(-H / 2, Math.min(H / 2, S.hand[1] - dy * CONFIG.mouseGain));
+    handSample(ev.timeStamp);
+  }
+}
+document.addEventListener('pointermove', onMove);
+document.addEventListener('mousedown', () => {
+  if (S.phase === 'paused') resume();
+  else if (S.phase === 'switch' && !FIST) trySwitchContinue();   // fist mode: spacebar only (no accidental clicks)
+});
+document.addEventListener('keydown', e => {
+  if (e.code !== 'Space' || !S.running) return;
+  e.preventDefault();
+  if (e.repeat) return;
+  if (S.phase === 'switch') trySwitchContinue();
+  else if (S.phase === 'calib') calibSpace();
+  else if (S.phase === 'paused') resume();
+});
+
+/* ---------- phases ---------- */
+const cur = () => S.trials[S.idx];
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+function cursorPos() { const t = cur(); return t ? rotate(S.hand[0], S.hand[1], t.rotation_applied_deg) : S.hand.slice(); }
+function targetPos(t) { return [S.D * Math.cos(rad(t.target_angle_deg)), S.D * Math.sin(rad(t.target_angle_deg))]; }
+function setPhase(p) { S.phase = p; S.phaseT = performance.now(); }
+
+function enterSwitch() { S.phase = 'switch'; S.switchT = performance.now(); }
+function trySwitchContinue() {
+  if (performance.now() - S.switchT < CONFIG.switchMinMs) return;
+  if (!S.locked) requestLock();
+  S.lastClient = null;
+  setPhase('return');
+}
+
+function handSample(t) {
+  const r = S.rec; if (!r) return;
+  if (S.phase === 'go' || S.phase === 'moving') {
+    r.samples.push([t, S.hand[0], S.hand[1]]);
+    if (S.phase === 'go' && dist(S.hand, r.p0) > CONFIG.startRadiusPx) {
+      r.onset_t = t; setPhase('moving');
+    }
+  }
+}
+
+function speedNow(now) {
+  // speed over the last 40 ms, from the recorded samples (hand is stationary if no new events)
+  const s = S.rec.samples; if (s.length < 2) return 0;
+  const tBack = now - 40; let j = s.length - 1;
+  while (j > 0 && s[j][0] > tBack) j--;
+  const dt = (now - s[j][0]) / 1000; if (dt <= 0) return 0;
+  return Math.hypot(S.hand[0] - s[j][1], S.hand[1] - s[j][2]) / dt;
+}
+
+function update(now) {
+  const t = cur();
+  switch (S.phase) {
+    case 'return':
+      if (dist(S.hand, [0, 0]) <= CONFIG.startRadiusPx) { setPhase('hold'); }
+      break;
+    case 'hold':
+      if (dist(S.hand, [0, 0]) > CONFIG.startRadiusPx) { setPhase('return'); break; }
+      if (now - S.phaseT >= CONFIG.holdMs) {
+        S.rec = { samples: [], p0: S.hand.slice(), target_t: now, onset_t: null, peak: 0, false_starts: 0 };
+        S.rec.samples.push([now, S.hand[0], S.hand[1]]);
+        setPhase('go');
+      }
+      break;
+    case 'go':
+      if (now - S.rec.target_t > 1500 && !S.msg) flash('Move to the target', 1000);
+      break;
+    case 'moving': {
+      const sp = speedNow(now); S.rec.peak = Math.max(S.rec.peak, sp);
+      const far = dist(S.hand, S.rec.p0) >= CONFIG.endMinDistFrac * S.D;
+      if (far && sp < CONFIG.endSpeedFrac * S.rec.peak) {
+        if (S.slowSince === null) S.slowSince = now;
+        if (now - S.slowSince >= CONFIG.endHoldMs) endMovement(S.slowSince, false);
+      } else S.slowSince = null;
+      if (S.phase === 'moving' && now - S.rec.onset_t > CONFIG.timeoutMs) endMovement(now, true);
+      break;
+    }
+    case 'feedback':
+      if (now - S.phaseT >= CONFIG.feedbackMs) nextTrial();
+      break;
+  }
+}
+
+function endMovement(tEnd, timedOut) {
+  const t = cur(), r = S.rec; S.slowSince = null;
+  r.end_t = tEnd; r.hand_end = S.hand.slice(); r.timeout = timedOut;
+  const row = computeMetrics(t, r);
+  TRIALS.push(row);
+  r.samples.forEach(s => SAMPLES.push({
+    participant_id: P.participant_id, trial: t.trial,
+    t_ms: r2(s[0] - r.target_t), hand_x: r2(s[1]), hand_y: r2(s[2]),
+    cursor_x: r2(rotate(s[1], s[2], t.rotation_applied_deg)[0]), cursor_y: r2(rotate(s[1], s[2], t.rotation_applied_deg)[1]),
+  }));
+  r.cursor_end = rotate(r.hand_end[0], r.hand_end[1], t.rotation_applied_deg);
+  r.hit = row.hit;
+  if (row.rt_ms > CONFIG.maxRTMs) flash('Start sooner', 700);
+  else if (row.mt_ms > CONFIG.maxMTMs) flash('Move faster', 700);
+  setPhase('feedback');
+}
+
+function nextTrial() {
+  const prev = cur(); S.idx++; S.rec = null;
+  if (S.idx >= S.trials.length) { S.running = false; S.phase = 'done'; screenPost(); return; }
+  if (cur().hand_side !== prev.hand_side) enterSwitch(); else setPhase('return');
+}
+
+function flash(m, ms) { S.msg = m; S.msgUntil = performance.now() + ms; }
+
+/* ---------- per-trial measures ---------- */
+function computeMetrics(t, r) {
+  const s = r.samples, a = t.target_angle_deg, T = targetPos(t), D = S.D, sign = P.rotation_sign;
+  const p0 = r.p0, iOn = s.findIndex(x => x[0] >= r.onset_t);
+  let iEnd = s.length - 1; while (iEnd > 0 && s[iEnd][0] > r.end_t) iEnd--;
+  // speed at each sample: displacement over a ±15 ms window
+  let pk = -1, pkV = 0;
+  for (let i = Math.max(iOn, 0); i <= iEnd; i++) {
+    let j = i, k = i;
+    while (j > 0 && s[i][0] - s[j - 1][0] <= 15) j--;
+    while (k < s.length - 1 && s[k + 1][0] - s[i][0] <= 15) k++;
+    if (j === i && i > 0) j = i - 1;                 // sparse samples: use the neighbours
+    if (k === i && i < s.length - 1) k = i + 1;
+    const dt = (s[k][0] - s[j][0]) / 1000;
+    if (dt > 0) { const v = Math.hypot(s[k][1] - s[j][1], s[k][2] - s[j][2]) / dt; if (v > pkV) { pkV = v; pk = i; } }
+  }
+  const dirAt = i => deg(Math.atan2(s[i][2] - p0[1], s[i][1] - p0[0]));
+  const handErrPk = pk >= 0 ? wrap180(dirAt(pk) - a) : null;
+  const i20 = s.findIndex(x => Math.hypot(x[1] - p0[0], x[2] - p0[1]) >= 0.2 * D);
+  const handErr20 = i20 >= 0 ? wrap180(dirAt(i20) - a) : null;
+  const he = r.hand_end, ce = rotate(he[0], he[1], t.rotation_applied_deg);
+  const cursorErrPk = handErrPk === null ? null : wrap180(handErrPk + t.rotation_applied_deg);
+  const cEndAng = wrap180(deg(Math.atan2(ce[1], ce[0])) - a), hEndAng = wrap180(deg(Math.atan2(he[1], he[0])) - a);
+  const cFPE = Math.hypot(ce[0] - T[0], ce[1] - T[1]);
+  let pathLen = 0; for (let i = Math.max(iOn, 1); i <= iEnd; i++) pathLen += Math.hypot(s[i][1] - s[i - 1][1], s[i][2] - s[i - 1][2]);
+  return {
+    ...t,
+    target_distance_px: r2(D),
+    rt_ms: r2(r.onset_t - r.target_t),
+    mt_ms: r2(r.end_t - r.onset_t),
+    timeout: r.timeout ? 1 : 0,
+    peak_speed_px_s: r2(pkV),
+    time_to_peak_ms: pk >= 0 ? r2(s[pk][0] - r.onset_t) : '',
+    // Initial direction (planning). Raw: signed, + = counter-clockwise of target.
+    hand_dir_err_peak_deg: r2(handErrPk),
+    cursor_dir_err_peak_deg: r2(cursorErrPk),
+    hand_dir_err_20pct_deg: r2(handErr20),
+    // Normalized so results from CW and CCW participants can be pooled:
+    //   hand_comp = how far the hand moved against the rotation (0 = none, +30 = full compensation)
+    //   cursor_err_norm = cursor error in the direction of the rotation (+30 = naive, 0 = fully adapted)
+    hand_comp_peak_deg: r2(handErrPk === null ? null : -sign * handErrPk),
+    cursor_err_norm_peak_deg: r2(cursorErrPk === null ? null : sign * cursorErrPk),
+    // Final position (endpoint) accuracy
+    hand_end_x: r2(he[0]), hand_end_y: r2(he[1]), cursor_end_x: r2(ce[0]), cursor_end_y: r2(ce[1]),
+    cursor_final_pos_err_px: r2(cFPE),
+    cursor_final_pos_err_norm: r2(cFPE / D),               // fraction of target distance
+    cursor_end_angle_err_norm_deg: r2(sign * cEndAng),
+    hand_end_angle_comp_deg: r2(-sign * hEndAng),
+    extent_ratio: r2(Math.hypot(he[0] - p0[0], he[1] - p0[1]) / D),
+    path_length_ratio: r2(pathLen / D),
+    hit: cFPE <= CONFIG.targetRadiusPx + CONFIG.cursorRadiusPx ? 1 : 0,
+    start_x: r2(p0[0]), start_y: r2(p0[1]),
+    n_samples: s.length,
+    pointer_locked: S.locked ? 1 : 0,
+  };
+}
+
+/* ---------- drawing ---------- */
+const px = p => [CX + p[0], CY - p[1]];
+function circle(p, r, fill, stroke, lw = 2) {
+  const [x, y] = px(p); ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+}
+function text(s, x, y, size = 20, color = '#e8e9ec', weight = 500) {
+  ctx.fillStyle = color; ctx.font = `${weight} ${size}px system-ui, -apple-system, Segoe UI, Roboto, sans-serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(s, x, y);
+}
+
+function draw(now) {
+  ctx.fillStyle = '#101114'; ctx.fillRect(0, 0, W, H);
+  if (!S.running) return;
+  const t = cur(); if (!t) return;
+  // progress bar
+  ctx.fillStyle = '#2a2d34'; ctx.fillRect(0, 0, W, 4);
+  ctx.fillStyle = '#5b6270'; ctx.fillRect(0, 0, W * (S.idx / S.trials.length), 4);
+
+  if (S.phase === 'calib') return drawCalib();
+  if (S.phase === 'switch') return drawSwitch(now, t);
+  if (S.phase === 'paused') {
+    text('Paused', CX, CY - 20, 30, '#e8e9ec', 700);
+    text('Click or press SPACE to continue', CX, CY + 20, 18, '#9aa0aa'); return;
+  }
+  const inStart = dist(S.hand, [0, 0]) <= CONFIG.startRadiusPx;
+  circle([0, 0], CONFIG.startRadiusPx, inStart ? 'rgba(255,255,255,.25)' : null, '#e8e9ec');
+
+  const c = cursorPos(), dHome = dist(S.hand, [0, 0]);
+  if (S.phase === 'return') {
+    if (dHome > CONFIG.showCursorWithinFrac * S.D) circle([0, 0], dHome, null, 'rgba(255,255,255,.35)', 1.5);
+    else circle(c, CONFIG.cursorRadiusPx, '#ffffff');
+  } else if (S.phase === 'hold') {
+    circle(c, CONFIG.cursorRadiusPx, '#ffffff');
+  } else if (S.phase === 'go' || S.phase === 'moving') {
+    circle(targetPos(t), CONFIG.targetRadiusPx, '#f2b134');
+    const showCursor = t.feedback || (S.phase === 'go' && dHome <= CONFIG.startRadiusPx);
+    if (showCursor) circle(c, CONFIG.cursorRadiusPx, '#ffffff');
+  } else if (S.phase === 'feedback') {
+    if (t.feedback) {
+      circle(targetPos(t), CONFIG.targetRadiusPx, S.rec && S.rec.hit ? '#3ec46d' : '#f2b134');
+      if (S.rec) circle(S.rec.cursor_end, CONFIG.cursorRadiusPx, '#ffffff');
+    }
+  }
+  if (S.msg && now < S.msgUntil) text(S.msg, CX, Math.max(40, CY - S.D - 60), 22, '#e5534b', 600);
+  else S.msg = '';
+}
+
+function drawCalib() {
+  const c = S.calib, obj = CONFIG.calibrationObjectShort;
+  text('Measure your mouse', CX, CY - 190, 30, '#f2b134', 700);
+  text(`Lay ${CONFIG.calibrationObject} flat on the desk, long side pointing left–right.`, CX, CY - 145, 18);
+  text('Hold the mouse normally for this step, with either hand.', CX, CY - 118, 16, '#9aa0aa');
+  // card + mouse picture
+  const cw = 214, ch = 135, x0 = CX - cw / 2, y0 = CY - 80;
+  ctx.fillStyle = '#2c3038'; ctx.strokeStyle = '#9aa0aa'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x0, y0, cw, ch, 10) : ctx.rect(x0, y0, cw, ch); ctx.fill(); ctx.stroke();
+  text(obj, CX, y0 + ch / 2, 14, '#9aa0aa');
+  const atRight = c.step === 'slide';
+  const mx = atRight ? x0 + cw + 22 : x0 + 22;
+  ctx.beginPath(); ctx.ellipse(mx, y0 + ch / 2, 22, 34, 0, 0, Math.PI * 2);
+  ctx.fillStyle = atRight ? 'rgba(232,233,236,.35)' : '#e8e9ec'; ctx.fill();
+  ctx.strokeStyle = '#f2b134'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(mx - 22, y0 - 8); ctx.lineTo(mx - 22, y0 + ch + 8); ctx.stroke();   // the mouse's left edge
+  if (atRight) {
+    ctx.beginPath(); ctx.moveTo(x0 + 30, y0 + ch + 26); ctx.lineTo(x0 + cw - 10, y0 + ch + 26); ctx.strokeStyle = '#e8e9ec'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x0 + cw - 10, y0 + ch + 26); ctx.lineTo(x0 + cw - 20, y0 + ch + 20); ctx.lineTo(x0 + cw - 20, y0 + ch + 32); ctx.fillStyle = '#e8e9ec'; ctx.fill();
+  }
+  const msg = c.step === 'align'
+    ? `Line up the LEFT edge of the mouse with the LEFT end of the ${obj}, then press SPACE.`
+    : `Now slide the mouse straight to the right until its LEFT edge reaches the RIGHT end of the ${obj}. Then press SPACE.`;
+  text(msg, CX, CY + 110, 18, '#e8e9ec', 600);
+  if (c.step === 'slide') text(Math.hypot(c.acc[0], c.acc[1]) > 20 ? 'Movement detected…' : 'Waiting for movement…', CX, CY + 140, 15, '#9aa0aa');
+  if (c.note) text(c.note, CX, CY + 172, 16, '#3ec46d');
+  text(`Measurement ${c.reps.length + 1}${c.reps.length < 2 ? ' of 2' : ''}`, CX, CY + 205, 14, '#5b6270');
+}
+
+function drawSwitch(now, t) {
+  const side = t.hand_side === 'L' ? 'LEFT' : 'RIGHT';
+  const first = S.idx === 0;
+  text(first ? `Use your ${side} ${FIST ? 'arm' : 'hand'}` : `Switch to your ${side} ${FIST ? 'arm' : 'hand'}`, CX, CY - 110, 34, '#f2b134', 700);
+  text(FIST
+    ? `Put the mouse on the ${side} side of your keyboard and rest your ${side} fist on top of it.`
+    : `Put the mouse on the ${side} side of your keyboard and hold it with your ${side} hand.`, CX, CY - 55, 18);
+  text('Keep using this hand until you are told to switch.', CX, CY - 25, 18, '#9aa0aa');
+  if (!t.feedback) text('In this part the dot is hidden while you move. Keep reaching to the targets as accurately as you can.', CX, CY + 15, 18, '#e8e9ec');
+  // simple hand / mouse icon
+  const ix = CX + (t.hand_side === 'L' ? -1 : 1) * 160, iy = CY + 90;
+  ctx.fillStyle = '#2c3038'; ctx.fillRect(CX - 110, iy - 20, 220, 40);           // keyboard
+  text('keyboard', CX, iy, 13, '#9aa0aa');
+  ctx.beginPath(); ctx.ellipse(ix, iy, 18, 28, 0, 0, Math.PI * 2); ctx.fillStyle = '#e8e9ec'; ctx.fill();   // mouse
+  text(side === 'LEFT' ? 'L' : 'R', ix, iy, 14, '#111', 700);
+  const ready = now - S.switchT >= CONFIG.switchMinMs;
+  text(ready ? (FIST ? 'Press SPACE with your other hand when ready' : 'Click or press SPACE when ready') : 'Get ready…',
+       CX, CY + 170, 18, ready ? '#e8e9ec' : '#5b6270', 600);
+}
+
+function loop(now) {
+  if (S.running) update(now);
+  draw(now);
+  if (S.running) requestAnimationFrame(loop);
+}
+
+screenWelcome();
+</script>
+</body>
+</html>
